@@ -32,23 +32,35 @@ def make_client():
 
     return client, os.getenv("MODEL")
 
+def parse_triage(raw):
+    try:
+        return Triage(**json.loads(raw or "")), None
+    except json.JSONDecodeError as err:
+        return None, f"not valid JSON: {err}"
+    except (ValidationError, TypeError) as err:
+        return None, f"wrong fields: {err}"
+
 async def classify(client,model,text):
     message = [
         {"role": "system", "content": SYSTEM},  
         {"role": "user", "content": text}]
-    reply = await client.chat.completions.create(
-        model=model,
-        messages=message,
-        temperature=0.0,
-        response_format={"type": "json_object"},
-    )
+    usage = {"prompt_tokens": 0, "completion_tokens": 0}
+    for attempt in range(2):
+        reply = await client.chat.completions.create(
+            model=model,
+            messages=message,
+            temperature=0.0,
+            response_format={"type": "json_object"},
+        )
 
-    usage = {
-
-        "prompt_tokens": reply.usage.prompt_tokens,
-        "completion_tokens": reply.usage.completion_tokens,
-    }
-    raw= reply.choices[0].message.content
+        usage["prompt_tokens"] +=reply.usage.prompt_tokens
+        usage["completion_tokens"]+= reply.usage.completion_tokens
+        raw= reply.choices[0].message.content
+        triage, problem = parse_triage(raw)
+        if triage is not None:
+            return triage, usage
+        messages += [{"role": "assistant", "content": raw or ""},
+                     {"role": "user", "content": f"Not valid({problem}). Reply agsin with JSON only."}]
     try:
         return Triage(**json.loads(raw)),usage
     except (json.JSONDecodeError, ValidationError, TypeError):
